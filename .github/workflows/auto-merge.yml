@@ -1,0 +1,64 @@
+name: Auto-merge master to main
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    runs-on: ubuntu-latest
+    # 只允许本仓库的 PR 自动合并，跳过 fork 来的 PR
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - name: Merge master into main automatically
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const base = 'main';
+            const head = 'master';
+
+            // 已经同步就什么都不做
+            const cmp = await github.rest.repos.compareCommits({ owner, repo, base, head });
+            if (cmp.data.ahead_by === 0) {
+              console.log('master is already in sync with main. Nothing to do.');
+              return;
+            }
+
+            // 找到已有的开放 PR，没有就创建一个
+            const { data: prs } = await github.rest.pulls.list({
+              owner, repo,
+              head: `${owner}:${head}`,
+              base,
+              state: 'open',
+            });
+
+            let number;
+            if (prs.length > 0) {
+              number = prs[0].number;
+              console.log(`Using existing PR #${number}`);
+            } else {
+              const { data: pr } = await github.rest.pulls.create({
+                owner, repo, head, base,
+                title: `Auto sync ${head} -> ${base}`,
+                body: 'Automatically created and merged by the auto-merge workflow.',
+              });
+              number = pr.number;
+              console.log(`Created PR #${number}`);
+            }
+
+            await github.rest.pulls.merge({
+              owner, repo,
+              pull_number: number,
+              merge_method: 'merge',
+            });
+            console.log(`Merged PR #${number} into ${base}`);
